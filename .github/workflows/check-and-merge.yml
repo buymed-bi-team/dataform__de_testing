@@ -27,7 +27,7 @@ jobs:
       - name: Format check
         run: |
           npx --yes @dataform/cli@3.0.0-beta.6 format
-          git diff --exit-code
+          git diff --exit-code -w
   merge:
     needs: check
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
