@@ -1,0 +1,1 @@
+SELECT COUNT(*) FROM lakehouse-prod-394907.buymed_circa_v2.collab_cms_product
