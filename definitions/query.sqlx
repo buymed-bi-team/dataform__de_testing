@@ -1,0 +1,6 @@
+SELECT
+  COUNT(*)
+FROM
+  `lakehouse-prod-394907.collector.atlas_failed_events`
+WHERE
+  TIMESTAMP_TRUNC(created_at, DAY) = TIMESTAMP("2026-12-28") LIMIT 1000
