@@ -1,0 +1,44 @@
+name: check-and-merge
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Guard main
+        run: |
+          git diff --stat HEAD^1 HEAD
+          deleted=$(git diff --no-renames --diff-filter=D --name-only HEAD^1 HEAD)
+          if [ -n "$deleted" ]; then
+            echo "::error::PR deletes files from main, an owner must merge it: $deleted"; exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Compile
+        run: npx --yes @dataform/cli@3.0.0-beta.6 compile
+      - name: Format check
+        run: |
+          npx --yes @dataform/cli@3.0.0-beta.6 format
+          git diff --exit-code
+  merge:
+    needs: check
+    if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"
