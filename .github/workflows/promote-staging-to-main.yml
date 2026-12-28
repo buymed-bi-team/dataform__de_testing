@@ -1,0 +1,37 @@
+name: promote-staging-to-main
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+permissions:
+  contents: write
+  id-token: write
+concurrency:
+  group: promote-main
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Compile
+        run: npx --yes @dataform/cli@3.0.0-beta.6 compile
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.CI_SA }}
+      - name: Dry run
+        run: |
+          echo '{"projectId":"lakehouse-prod-394907","location":"asia-southeast1"}' > .df-credentials.json
+          npx --yes @dataform/cli@3.0.0-beta.6 run --dry-run
+      - name: Stop on risky files
+        if: github.event_name == 'push'
+        run: |
+          if git diff --name-only origin/main...HEAD | grep -E '^(includes/|workflow_settings\.yaml|\.github/)'; then
+            echo "::error::File dùng chung bị đổi, cần Owner chạy tay"; exit 1
+          fi
+      - name: Promote
+        run: git push origin HEAD:main
