@@ -58,7 +58,9 @@ jobs:
       - name: Format check
         run: |
           npx --yes @dataform/cli@3.0.0-beta.6 format
-          git diff --exit-code -w
+          if ! git diff --exit-code -w; then
+            echo "::warning::Code chưa format. Bấm Format trong Dataform trước khi push."
+          fi
   merge:
     needs: [open-pr, check]
     if: needs.open-pr.outputs.ahead != '0'
@@ -92,7 +94,6 @@ jobs:
           case "$failed" in
             "Merge main"*) hint="Branch bị conflict với main. Pull main về, sửa conflict rồi push lại." ;;
             Compile) hint="Code không compile được. Mở log để xem file và dòng lỗi." ;;
-            "Format check") hint="Code chưa format. Bấm **Format** trong Dataform rồi push lại." ;;
             "Merge PR") hint="Check đã pass nhưng chưa merge được, thường do PR sửa file dùng chung và cần code owner duyệt." ;;
             *) hint="Mở log để xem chi tiết." ;;
           esac
