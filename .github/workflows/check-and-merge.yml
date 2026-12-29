@@ -63,8 +63,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          review=$(gh pr view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json reviewDecision --jq .reviewDecision)
-          if [ "$review" = REVIEW_REQUIRED ]; then
+          pr=$(gh pr view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json mergeStateStatus,reviewRequests)
+          if echo "$pr" | jq -e '.mergeStateStatus == "BLOCKED" and (.reviewRequests | length > 0)' > /dev/null; then
             echo "::notice::Waiting for code owner approval. Approve and merge the PR manually."
             exit 0
           fi
