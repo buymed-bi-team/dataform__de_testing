@@ -31,8 +31,6 @@ jobs:
           fi
   check:
     runs-on: ubuntu-latest
-    outputs:
-      deleted: ${{ steps.guard.outputs.deleted }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0, persist-credentials: false }
@@ -41,16 +39,8 @@ jobs:
           git config user.name github-actions
           git config user.email github-actions@github.com
           git merge --no-edit origin/main
-      - name: Warn about deleted files
-        id: guard
-        run: |
-          git diff --stat origin/main HEAD
-          deleted=$(git diff --diff-filter=D --name-only origin/main HEAD)
-          if [ -n "$deleted" ]; then
-            echo "::warning::This PR deletes $(echo "$deleted" | wc -l) file(s) from main"
-            eof=$(openssl rand -hex 16)
-            { echo "deleted<<$eof"; echo "$deleted"; echo "$eof"; } >> "$GITHUB_OUTPUT"
-          fi
+      - name: Show diff
+        run: git diff --stat origin/main HEAD
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Compile
@@ -59,7 +49,7 @@ jobs:
         run: |
           npx --yes @dataform/cli@3.0.0-beta.6 format
           if ! git diff --exit-code -w; then
-            echo "::warning::Code chưa format. Bấm Format trong Dataform trước khi push."
+            echo "::warning::Code is not formatted. Click Format in Dataform before pushing."
           fi
   merge:
     needs: [open-pr, check]
@@ -72,10 +62,16 @@ jobs:
       - name: Merge PR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr merge "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$GITHUB_SHA"
+        run: |
+          review=$(gh pr view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json reviewDecision --jq .reviewDecision)
+          if [ "$review" = REVIEW_REQUIRED ]; then
+            echo "::notice::Waiting for code owner approval. Approve and merge the PR manually."
+            exit 0
+          fi
+          gh pr merge "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$GITHUB_SHA"
   notify:
     needs: [open-pr, check, merge]
-    if: ${{ !cancelled() && needs.open-pr.result == 'success' && needs.open-pr.outputs.ahead != '0' && (needs.check.result == 'failure' || needs.merge.result == 'failure' || needs.check.outputs.deleted != '') }}
+    if: ${{ !cancelled() && needs.open-pr.result == 'success' && needs.open-pr.outputs.ahead != '0' && (needs.check.result == 'failure' || needs.merge.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -85,41 +81,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WHO: ${{ github.event.head_commit.author.username || github.actor }}
-          ALWAYS_TAG: longnguyen-buymed buymed-nguyentran
+          ALWAYS_TAG: longnguyen-buymed
           AUTHOR: ${{ github.event.head_commit.author.name }}
-          DELETED: ${{ needs.check.outputs.deleted }}
-          MERGED: ${{ needs.merge.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
             --jq '[.jobs[].steps[] | select(.conclusion == "failure") | .name][0] // ""')
           case "$failed" in
-            "Merge main"*) hint="Branch bị conflict với main. Pull main về, sửa conflict rồi push lại." ;;
-            Compile) hint="Code không compile được. Mở log để xem file và dòng lỗi." ;;
-            "Merge PR") hint="Check đã pass nhưng chưa merge được, thường do PR sửa file dùng chung và cần code owner duyệt." ;;
-            *) hint="Mở log để xem chi tiết." ;;
+            "Merge main"*) hint="Branch conflicts with main. Pull main, resolve the conflicts, then push again." ;;
+            Compile) hint="Code does not compile. Open the log to see the file and line." ;;
+            "Merge PR") hint="Checks passed but the merge failed. Open the log for the reason, or push again if the branch has changed." ;;
+            *) hint="Open the log for details." ;;
           esac
           {
-            if [ "$MERGED" = success ]; then
-              echo "### ⚠️ Đã merge vào main, có file bị xoá"
-            else
-              echo "### ❌ Chưa vào được main"
-              echo
-              echo "| | |"
-              echo "|---|---|"
-              echo "| **Bước lỗi** | $failed |"
-              echo "| **Cách sửa** | $hint |"
-              echo "| **Branch** | \`$GITHUB_REF_NAME\` |"
-            fi
-            if [ -n "$DELETED" ]; then
-              echo
-              echo "**File bị xoá:**"
-              echo '```'
-              echo "$DELETED"
-              echo '```'
-            fi
+            echo "> [!CAUTION]"
+            echo "> **Not merged into main**"
             echo
-            echo "**Người commit:** $AUTHOR · [Xem log]($RUN_URL)"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| **Failed step** | $failed |"
+            echo "| **How to fix** | $hint |"
+            echo "| **Branch** | \`$GITHUB_REF_NAME\` |"
+            echo
+            echo "**Committed by:** $AUTHOR · [View log]($RUN_URL)"
             echo
             echo "cc $(printf '%s\n' $WHO $ALWAYS_TAG | awk '!seen[tolower($0)]++ { printf "@%s ", $0 }')"
           } > body.md
